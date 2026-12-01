@@ -1,3 +1,4 @@
+import { clearSubscriberSession } from '../features/subscribers/subscriber-session'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { LoaderCircle, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -34,6 +35,7 @@ function AppRoutes() {
   }
   useEffect(() => {
     if (!revoked && session.error instanceof ApiError && session.error.status === 401) {
+      clearSubscriberSession()
       queryClient.clear()
       setRevoked(true)
     }

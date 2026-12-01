@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ArrowRight, Clock3, Search } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { formatDate, statusLabel, ticketTitle } from '../features/tickets/presentation'
 import { ticketApi } from '../features/tickets/ticket-api'
 import { MonitoringReport } from '../features/tickets/MonitoringReport'
@@ -15,6 +15,7 @@ import type { MeResponse } from '../shared/api/types'
 import { ApiError, errorText } from '../shared/api/client'
 import { Button } from '../shared/ui/Button'
 import { Notice } from '../shared/ui/Notice'
+import { clearSubscriberSession, readSubscriberSession, saveSubscriberSession, subscriberTab, type SubscriberTab } from '../features/subscribers/subscriber-session'
 
 const qualityLabel: Record<Exclude<DataQuality, 'KNOWN'>, string> = {
   UNKNOWN: 'Неизвестно', STALE: 'Устарело',
@@ -92,8 +93,7 @@ function ConnectionBlock({ connection, service, lookupId, canCheck }: { connecti
   </article>
 }
 
-function SubscriberDetails({ card, session }: { card: SubscriberCard; session: MeResponse }) {
-  const [tab, setTab] = useState<'overview' | 'services' | 'payments' | 'connections' | 'tickets'>('overview')
+function SubscriberDetails({ card, session, tab, setTab }: { card: SubscriberCard; session: MeResponse; tab: SubscriberTab; setTab: (tab: SubscriberTab) => void }) {
   const [selectedService, setSelectedService] = useState<{ id: number; name: string } | null>(null)
   const [historyPage, setHistoryPage] = useState(1)
   const history = useQuery({ queryKey: ['subscriber-tickets', card.lookup_id, historyPage], queryFn: ({ signal }) => ticketApi.subscriberTickets(card.lookup_id, historyPage, signal) })
@@ -180,13 +180,74 @@ function SubscriberDetails({ card, session }: { card: SubscriberCard; session: M
 }
 
 export function SubscriberPage({ session }: { session: MeResponse }) {
-  const { lookupId } = useParams()
+  const { lookupId: routeLookupId } = useParams()
   const navigate = useNavigate()
-  const [query, setQuery] = useState('')
+  const [params, setParams] = useSearchParams()
+  const [remembered, setRemembered] = useState(() => readSubscriberSession(session.user.id))
+  const clearing = useRef(false)
+  const lookupId = clearing.current ? undefined : routeLookupId || remembered?.lookupId || undefined
+  const [query, setQuery] = useState(remembered?.query || '')
   const [submittedQuery, setSubmittedQuery] = useState('')
+  const requestedTab = subscriberTab(params.get('tab') ?? (lookupId === remembered?.lookupId ? remembered?.tab : 'overview'))
+  const tab = requestedTab === 'payments' && !session.permissions.includes('subscribers.finance.read') ? 'overview' : requestedTab
+  const setTab = (next: SubscriberTab) => setParams({ tab: next }, { replace: true })
+  const mounted = useRef(false)
+  const generation = useRef(0)
+  const opened = useRef<SubscriberCard | null>(null)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => {
+    if (!routeLookupId) clearing.current = false
+    if (!routeLookupId && lookupId) navigate(`/subscribers/${lookupId}?tab=${tab}`, { replace: true })
+  }, [routeLookupId, lookupId, tab, navigate])
+  useEffect(() => {
+    const state = { userId: session.user.id, lookupId: lookupId || null, query, tab }
+    saveSubscriberSession(state)
+    setRemembered(state)
+  }, [session.user.id, lookupId, query, tab])
   const search = useMutation({ mutationFn: ticketApi.searchSubscribers })
-  const lookup = useMutation({ mutationFn: ticketApi.lookup, onSuccess: (card) => { setSubmittedQuery(''); navigate(`/subscribers/${card.lookup_id}`) } })
-  const card = useQuery({ queryKey: ['subscriber', lookupId], queryFn: ({ signal }) => ticketApi.getLookup(lookupId!, signal), enabled: !!lookupId })
+  const lookup = useMutation({
+    mutationFn: ticketApi.lookup,
+    onMutate: () => generation.current,
+    onSuccess: (fresh, _account, requestGeneration) => {
+      if (!mounted.current || requestGeneration !== generation.current) return
+      clearing.current = false
+      opened.current = fresh
+      setSubmittedQuery('')
+      navigate(`/subscribers/${fresh.lookup_id}?tab=overview`)
+    },
+  })
+  const card = useQuery({
+    queryKey: ['subscriber', lookupId],
+    queryFn: async ({ signal }) => {
+      // Search already fetched NetUP. Every later entry (including F5) must do so again:
+      // GET alone returns an immutable lookup snapshot, not the current balance.
+      if (opened.current?.lookup_id === lookupId) {
+        const fresh = opened.current
+        opened.current = null
+        return fresh
+      }
+      const snapshot = await ticketApi.getLookup(lookupId!, signal)
+      signal.throwIfAborted()
+      const fresh = await ticketApi.lookup(snapshot.subscriber.billing_account)
+      signal.throwIfAborted()
+      return fresh
+    },
+    enabled: !!lookupId,
+    refetchOnMount: 'always',
+  })
+  function clearSearch() {
+    // Router transitions can commit after local state: never persist the old URL again.
+    clearing.current = true
+    generation.current += 1
+    opened.current = null
+    clearSubscriberSession()
+    setRemembered(null)
+    setQuery('')
+    setSubmittedQuery('')
+    search.reset()
+    lookup.reset()
+    navigate('/subscribers', { replace: true })
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const normalized = query.trim().replace(/\s+/g, ' ')
@@ -196,7 +257,7 @@ export function SubscriberPage({ session }: { session: MeResponse }) {
   }
   const results = submittedQuery && submittedQuery === query.trim().replace(/\s+/g, ' ') ? search.data : null
   return <div className="page desk-page subscriber-page">
-    <form className="subscriber-search" onSubmit={submit}><label className="field" htmlFor="subscriber-account"><span>ФИО, логин или лицевой счёт</span><input id="subscriber-account" name="subscriber_query" value={query} onChange={(event) => { setQuery(event.target.value); setSubmittedQuery('') }} maxLength={100} autoComplete="off" placeholder="Введите ФИО, логин или ЛС" /></label><Button type="submit" variant="primary" icon={<Search size={16} />} disabled={!query.trim() || search.isPending || lookup.isPending}>{search.isPending ? 'Поиск…' : 'Найти'}</Button></form>
+    <form className="subscriber-search" onSubmit={submit}><label className="field" htmlFor="subscriber-account"><span>ФИО, логин или лицевой счёт</span><input id="subscriber-account" name="subscriber_query" value={query} onChange={(event) => { setQuery(event.target.value); setSubmittedQuery('') }} maxLength={100} autoComplete="off" placeholder="Введите ФИО, логин или ЛС" /></label><Button type="submit" variant="primary" icon={<Search size={16} />} disabled={!query.trim() || search.isPending || lookup.isPending}>{search.isPending ? 'Поиск…' : 'Найти'}</Button>{(query || lookupId) && <Button type="button" variant="quiet" onClick={clearSearch}>Очистить поиск</Button>}</form>
     {search.isPending && <p role="status" className="muted">Ищем абонентов в NetUP…</p>}
     {search.isError && submittedQuery && <Notice tone="error">{search.error instanceof ApiError && search.error.status === 503 ? 'NetUP сейчас недоступен. Повторите поиск позже.' : errorText(search.error)}</Notice>}
     {results && <section className="subscriber-search-results" aria-label="Результаты поиска"><h2>Найденные абоненты</h2>
@@ -205,6 +266,6 @@ export function SubscriberPage({ session }: { session: MeResponse }) {
     </section>}
     {lookup.isError && <Notice tone="error">{errorText(lookup.error)}</Notice>}
     {!lookupId && !submittedQuery && <div className="subscriber-empty"><Search size={28} /><h1>Subscriber 360</h1><p>Найдите абонента по ФИО, логину или лицевому счёту.</p></div>}
-    {lookupId && (card.isPending ? <p role="status" className="muted">Загружаем карточку…</p> : card.isError ? <Notice tone="error">{errorText(card.error)}</Notice> : card.data ? <SubscriberDetails key={lookupId} card={card.data} session={session} /> : null)}
+    {lookupId && (card.isPending || card.isFetching ? <p role="status" className="muted">Загружаем карточку…</p> : card.isError ? <Notice tone="error">Не удалось обновить данные абонента. {errorText(card.error)} <Button variant="quiet" onClick={() => void card.refetch()}>Повторить</Button></Notice> : card.data ? <SubscriberDetails key={card.data.lookup_id} card={card.data} session={session} tab={tab} setTab={setTab} /> : null)}
   </div>
 }

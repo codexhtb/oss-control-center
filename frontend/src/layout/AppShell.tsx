@@ -1,3 +1,4 @@
+import { clearSubscriberSession } from '../features/subscribers/subscriber-session'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, BarChart3, ClipboardList, LayoutGrid, LogOut, MessageCircle, PanelLeftClose, Search, Settings, Ticket, Trash2 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
@@ -25,6 +26,7 @@ export function AppShell({ session, children, onLoggedOut }: { session: MeRespon
   const logout = useMutation({
     mutationFn: authApi.logout,
     onSuccess: () => {
+      clearSubscriberSession()
       queryClient.clear()
       onLoggedOut()
       navigate('/login', { replace: true })

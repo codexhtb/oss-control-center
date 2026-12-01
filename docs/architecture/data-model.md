@@ -466,3 +466,11 @@ Notification Center не добавляет таблиц или миграций
 Login/password NetUP не сохраняются в SubscriberSnapshot. Миграция OCC 0054
 добавляет только допустимое значение `subscribers.password.read` в constraint
 персональных разрешений, без автоматических grants. [Контракт](subscriber-cabinet.md).
+
+### Состояние раздела «Абоненты» в браузерной сессии
+
+`sessionStorage[oss.subscribers.session.v1]` содержит только `userId`, UUID
+`lookupId`, поисковый `query` (до 100 символов) и `tab`. Запись привязана к
+текущему пользователю, удаляется при logout/отзыве сессии; localStorage не
+используется. Карточки, контакты, финансовые данные и реквизиты кабинета
+в браузерное хранилище не записываются. Схема PostgreSQL не меняется.

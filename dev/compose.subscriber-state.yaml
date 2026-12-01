@@ -1,0 +1,4 @@
+# Promote this same frontend image after isolated DEV acceptance.
+services:
+  cabinet_web:
+    image: oss-subscriber-state-web:tested

@@ -1,3 +1,4 @@
+import { subscriberSessionKey } from '../features/subscribers/subscriber-session'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { authApi } from '../features/auth/auth-api'
@@ -93,9 +94,11 @@ describe('session shell', () => {
       .mockRejectedValue(new ApiError(401, 'unauthorized'))
     render(<App />)
     expect(await screen.findByRole('heading', { name: /Добро пожаловать/ })).toBeInTheDocument()
+    sessionStorage.setItem(subscriberSessionKey, JSON.stringify({ query: 'synthetic' }))
     await queryClient.invalidateQueries({ queryKey: ['session', 0] })
     expect(await screen.findByRole('heading', { name: 'Вход в систему' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: /Добро пожаловать/ })).not.toBeInTheDocument()
+    expect(sessionStorage.getItem(subscriberSessionKey)).toBeNull()
   })
 
   it('clears private query state after confirmed logout', async () => {
@@ -108,8 +111,10 @@ describe('session shell', () => {
     const logout = screen.getByRole('button', { name: 'Выйти' })
     expect(logout.closest('.topbar')).not.toBeNull()
     expect(document.querySelector('.shell-footer')).toBeNull()
+    sessionStorage.setItem(subscriberSessionKey, JSON.stringify({ query: 'synthetic' }))
     fireEvent.click(logout)
     expect(await screen.findByRole('heading', { name: 'Вход в систему' })).toBeInTheDocument()
     expect(queryClient.getQueryData(['session', 0])).toBeUndefined()
+    expect(sessionStorage.getItem(subscriberSessionKey)).toBeNull()
   })
 })

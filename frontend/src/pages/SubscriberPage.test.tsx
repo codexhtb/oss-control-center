@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { Link, MemoryRouter, Route, Routes } from 'react-router'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { ticketApi } from '../features/tickets/ticket-api'
 import { ApiError } from '../shared/api/client'
 import type { SubscriberCard } from '../features/tickets/types'
 import type { MeResponse } from '../shared/api/types'
+import { subscriberSessionKey } from '../features/subscribers/subscriber-session'
 import { SubscriberPage } from './SubscriberPage'
 
 vi.mock('../features/tickets/ticket-api', () => ({
@@ -56,15 +57,16 @@ function session(role: 'operator' | 'engineer'): MeResponse {
 
 function renderPage(role: 'operator' | 'engineer', initial = `/subscribers/${card.lookup_id}`) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[initial]}><Routes>
+  return render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[initial]}><Link to="/subscribers">Абоненты</Link><Routes>
     <Route path="/subscribers" element={<SubscriberPage session={session(role)} />} />
     <Route path="/subscribers/:lookupId" element={<SubscriberPage session={session(role)} />} />
-    <Route path="/tickets/new" element={<div>Форма связанной заявки</div>} />
+    <Route path="/tickets/new" element={<div>Форма связанной заявки<Link to="/subscribers">Вернуться к абонентам</Link></div>} />
   </Routes></MemoryRouter></QueryClientProvider>)
 }
 
 beforeEach(() => {
-  vi.mocked(ticketApi.lookup).mockReset()
+  sessionStorage.clear()
+  vi.mocked(ticketApi.lookup).mockReset().mockImplementation(async () => ticketApi.getLookup(card.lookup_id))
   vi.mocked(ticketApi.searchSubscribers).mockReset().mockResolvedValue({ items: [], has_more: false })
   vi.mocked(ticketApi.getLookup).mockReset().mockResolvedValue(card)
   vi.mocked(ticketApi.subscriberTickets).mockReset().mockResolvedValue({ items: [], page: 1, size: 10, total: 0 })
@@ -463,4 +465,99 @@ it('shows an empty finance list without losing the period totals', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Платежи' }))
   expect(await screen.findByText('За выбранный период операций этого типа нет.')).toBeInTheDocument()
   expect(screen.getByText('5,00 RUR')).toBeInTheDocument()
+})
+
+
+it.each([['Услуги', 'services'], ['Платежи', 'payments'], ['Подключения', 'connections'], ['Обращения', 'tickets'], ['Обзор', 'overview']])('restores %s and query after leaving, with a new NetUP lookup', async (label, tab) => {
+  renderPage('operator')
+  await screen.findByRole('heading', { name: 'Синтетический абонент' })
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'synthetic search' } })
+  fireEvent.click(screen.getByRole('button', { name: label }))
+  fireEvent.click(screen.getByRole('link', { name: /Создать заявку/ }))
+  const fresh = { ...card, lookup_id: '00000000-0000-4000-8000-000000000099' }
+  vi.mocked(ticketApi.lookup).mockResolvedValue(fresh)
+  fireEvent.click(screen.getByRole('link', { name: 'Вернуться к абонентам' }))
+  await screen.findByRole('heading', { name: 'Синтетический абонент' })
+  expect(screen.getByRole('textbox')).toHaveValue('synthetic search')
+  expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-current', 'page')
+  expect(ticketApi.lookup).toHaveBeenCalledTimes(2)
+  if (tab === 'payments') await waitFor(() => expect(ticketApi.subscriberFinance).toHaveBeenLastCalledWith(fresh.lookup_id, expect.any(String), expect.any(String), 'payments', 1, expect.any(AbortSignal), null))
+  expect(screen.getByRole('link', { name: /Создать заявку/ })).toHaveAttribute('href', `/tickets/new?lookup=${fresh.lookup_id}`)
+  expect(JSON.parse(sessionStorage.getItem(subscriberSessionKey)!)).toEqual({ userId: session('operator').user.id, lookupId: card.lookup_id, query: 'synthetic search', tab })
+})
+
+it('restores after a reload, refreshes balance, and stores only navigation metadata', async () => {
+  const view = renderPage('operator')
+  await screen.findByRole('heading', { name: 'Синтетический абонент' })
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'synthetic search' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Подключения' }))
+  view.unmount()
+  vi.mocked(ticketApi.lookup).mockResolvedValue({ ...card, financial_accounts: [{ ...card.financial_accounts[0]!, balance: '9876.54' }] })
+  renderPage('operator', '/subscribers')
+  await screen.findByRole('heading', { name: 'Синтетический абонент' })
+  expect(screen.getByRole('button', { name: 'Подключения' })).toHaveAttribute('aria-current', 'page')
+  fireEvent.click(screen.getByRole('button', { name: 'Обзор' }))
+  expect(screen.getByText('9 876,54 RUR')).toBeInTheDocument()
+  const saved = JSON.parse(sessionStorage.getItem(subscriberSessionKey)!)
+  expect(Object.keys(saved).sort()).toEqual(['lookupId', 'query', 'tab', 'userId'])
+  expect(sessionStorage.getItem(subscriberSessionKey)).not.toContain('9876')
+  expect(sessionStorage.getItem(subscriberSessionKey)).not.toContain('synthetic-phone')
+})
+
+it('hides stale balances when NetUP refresh fails and supports retry', async () => {
+  vi.mocked(ticketApi.lookup).mockRejectedValueOnce(new Error('unavailable'))
+  renderPage('operator')
+  await screen.findByText(/Не удалось обновить данные абонента/)
+  expect(screen.queryByLabelText('Финансы абонента')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить' }))
+  expect(await screen.findByLabelText('Финансы абонента')).toBeInTheDocument()
+})
+
+it('clears the selected subscriber and does not restore it again', async () => {
+  const view = renderPage('operator')
+  await screen.findByRole('heading', { name: 'Синтетический абонент' })
+  fireEvent.click(screen.getByRole('button', { name: 'Очистить поиск' }))
+  expect(await screen.findByRole('heading', { name: 'Subscriber 360' })).toBeInTheDocument()
+  expect(screen.getByRole('textbox')).toHaveValue('')
+  view.unmount()
+  renderPage('operator', '/subscribers')
+  expect(screen.getByRole('heading', { name: 'Subscriber 360' })).toBeInTheDocument()
+  expect(ticketApi.lookup).toHaveBeenCalledTimes(1)
+})
+
+it('honors explicit tab URLs and rejects a saved finance tab after permission removal', async () => {
+  sessionStorage.setItem(subscriberSessionKey, JSON.stringify({ userId: session('engineer').user.id, lookupId: card.lookup_id, query: 'synthetic', tab: 'payments' }))
+  const view = renderPage('engineer')
+  await screen.findByRole('heading', { name: 'Синтетический абонент' })
+  expect(screen.getByRole('button', { name: 'Обзор' })).toHaveAttribute('aria-current', 'page')
+  expect(ticketApi.subscriberFinance).not.toHaveBeenCalled()
+  view.unmount()
+  renderPage('operator', `/subscribers/${card.lookup_id}?tab=tickets`)
+  await screen.findByRole('heading', { name: 'Синтетический абонент' })
+  expect(screen.getByRole('button', { name: 'Обращения' })).toHaveAttribute('aria-current', 'page')
+})
+
+it('does not reopen a subscriber when a cleared search lookup completes late', async () => {
+  let finish!: (value: SubscriberCard) => void
+  vi.mocked(ticketApi.lookup).mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+  vi.mocked(ticketApi.searchSubscribers).mockResolvedValue({ items: [{ subscriber_id: 'synthetic-id', full_name: 'Synthetic', login: 'synthetic', account_nos: ['synthetic-account'] }], has_more: false })
+  renderPage('operator', '/subscribers')
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'synthetic' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Найти' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Открыть ЛС synthetic-account' }))
+  await waitFor(() => expect(ticketApi.lookup).toHaveBeenCalled())
+  fireEvent.click(screen.getByRole('button', { name: 'Очистить поиск' }))
+  finish(card)
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Subscriber 360' })).toBeInTheDocument())
+  expect(screen.queryByRole('heading', { name: 'Синтетический абонент' })).not.toBeInTheDocument()
+})
+
+
+it('keeps the latest selection when clicking the section navigation while already inside it', async () => {
+  renderPage('operator')
+  await screen.findByRole('heading', { name: 'Синтетический абонент' })
+  fireEvent.click(screen.getByRole('button', { name: 'Подключения' }))
+  fireEvent.click(screen.getByRole('link', { name: 'Абоненты' }))
+  await screen.findByRole('heading', { name: 'Синтетический абонент' })
+  expect(screen.getByRole('button', { name: 'Подключения' })).toHaveAttribute('aria-current', 'page')
 })

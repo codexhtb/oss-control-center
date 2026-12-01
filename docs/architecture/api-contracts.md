@@ -402,3 +402,8 @@ Phase 3 добавит операции `field_dispatch`, Phase 4 — автом
 для утверждённого endpoint, сохраняя RBAC, CSRF, аудит и запрет кэширования.
 
 **Выбор услуги при создании заявки:** форма `TicketCreatePage` исключает только для источника `NETUP` дополнительные периодические услуги с `source_type_code=2` (включая «Внешний IP») из выбора услуги подключения. Фильтр принадлежности ЛС сохраняется. Единственная оставшаяся услуга выбирается автоматически и передаётся в существующем `selected_service_id`; несколько интернет-услуг требуют явного выбора. Неизвестные коды и MOCK не отбрасываются. Контракт lookup и полный сохранённый список услуг не меняются: Subscriber 360, активные услуги и финансовые разделы продолжают получать дополнительные услуги.
+
+Subscriber 360 session restoration reuses existing GET lookup (owner-only
+snapshot) followed by POST lookup (fresh source read). No new endpoint or server
+cache is added. The browser's `?tab=overview|services|payments|connections|tickets`
+is navigation state only; linked requests use the newly returned `lookup_id`.
