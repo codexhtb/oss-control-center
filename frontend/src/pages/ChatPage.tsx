@@ -303,7 +303,7 @@ export function ChatPage({ user, canDelete = false }: { user: User; canDelete?: 
           const showDay = day !== previousDay
           const grouped = !showDay && previousMessage !== null && previousMessage.sender_id === message.sender_id && new Date(message.created_at).getTime() - new Date(previousMessage.created_at).getTime() < 300_000
           previousDay = day; previousMessage = message
-          const aurora = message.sender_login === 'nik' ? 'emerald' : message.sender_login === 'bezhan' ? 'sapphire' : null
+          const aurora = message.sender_login === 'bezhan' ? 'emerald' : message.sender_login === 'nik' ? 'sapphire' : null
           return <div key={message.id}>
             {showDay && <div className="staff-chat__date"><span>{day}</span></div>}
             <article data-message-id={message.id} className={`staff-chat__message ${own ? 'staff-chat__message--own' : ''} ${grouped ? 'staff-chat__message--grouped' : ''} ${aurora ? `staff-chat__aurora staff-chat__aurora--${aurora}` : ''} ${highlight === message.id ? 'staff-chat__message--highlight' : ''}`} onContextMenu={(event) => { event.preventDefault(); setMenuDown(event.currentTarget.getBoundingClientRect().top - (listRef.current?.getBoundingClientRect().top ?? 0) < 160); setMenuId(message.id) }}>

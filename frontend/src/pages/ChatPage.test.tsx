@@ -142,7 +142,7 @@ it.each(['nik', 'bezhan'])('applies Aurora to %s by login for everyone including
   ], next_before: null })
   const { container } = renderPage()
   await screen.findByText(login)
-  expect(container.querySelectorAll(`.staff-chat__aurora--${login === 'nik' ? 'emerald' : 'sapphire'}`)).toHaveLength(2)
+  expect(container.querySelectorAll(`.staff-chat__aurora--${login === 'bezhan' ? 'emerald' : 'sapphire'}`)).toHaveLength(2)
   expect(container.querySelector('.staff-chat__message--own.staff-chat__aurora')).toBeInTheDocument()
 })
 
