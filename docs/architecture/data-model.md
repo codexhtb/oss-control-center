@@ -474,3 +474,5 @@ Login/password NetUP не сохраняются в SubscriberSnapshot. Мигр
 текущему пользователю, удаляется при logout/отзыве сессии; localStorage не
 используется. Карточки, контакты, финансовые данные и реквизиты кабинета
 в браузерное хранилище не записываются. Схема PostgreSQL не меняется.
+
+**Aurora Chat (`0056`):** аддитивные `chat_messages.version/edited_at`, таблицы `chat_message_revisions` (старый текст/версия/автор/время), `chat_pins`, `chat_mentions` (message/user ID и снимки имени/login), `chat_mention_notifications` (уникальная пара message/recipient и read_at). `chat_events` допускает повторные EDIT/PIN/UNPIN, сохраняя уникальность исходного MESSAGE/DELETE. Существующие сообщения, ответы и курсоры не переписываются. [Детали и откат](staff-chat.md#aurora-edition-0056_chat_aurora).

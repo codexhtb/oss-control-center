@@ -2,8 +2,9 @@
 
 import asyncio
 import json
+from typing import Annotated
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Path, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -11,25 +12,36 @@ from sqlalchemy.orm import Session
 from app.api.v1.identity import SESSION_COOKIE, CsrfIdentityDep, CurrentIdentityDep, SessionDep
 from app.core.errors import ApiError
 from app.modules.chat.schemas import (
+    ChatEmployee,
     ChatHistory,
     ChatMessageView,
+    ChatPins,
     ChatSummary,
+    EditChatMessage,
     MarkChatRead,
     SendChatMessage,
 )
 from app.modules.chat.service import (
+    can_pin,
     delete_message,
+    edit_message,
+    employees,
     events_after,
     latest_event_id,
     list_messages,
     mark_read,
+    message_context,
     message_views,
+    newer_messages,
+    pinned_messages,
     read_summary,
     send_message,
+    set_pin,
 )
 from app.modules.identity.service import current_identity
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+MessageId = Annotated[int, Path(ge=1, le=9007199254740991)]
 
 
 @router.get("/summary", response_model=ChatSummary)
@@ -42,8 +54,14 @@ def history(
     identity: CurrentIdentityDep,
     db: SessionDep,
     before: int | None = Query(default=None, ge=1),
+    after: int | None = Query(default=None, ge=1),
     limit: int = Query(default=40, ge=1, le=100),
 ) -> ChatHistory:
+    if before is not None and after is not None:
+        raise ApiError(422, "invalid_chat_cursor", "Choose before or after")
+    if after is not None:
+        items, next_after = newer_messages(db, after=after, limit=limit)
+        return ChatHistory(items=message_views(db, items), next_before=None, next_after=next_after)
     items, next_before = list_messages(db, before=before, limit=limit)
     return ChatHistory(
         items=message_views(db, items),
@@ -75,11 +93,61 @@ def read(payload: MarkChatRead, identity: CsrfIdentityDep, db: SessionDep) -> di
 
 
 @router.delete("/messages/{message_id}", status_code=204)
-def delete(message_id: int, identity: CsrfIdentityDep, db: SessionDep) -> Response:
+def delete(message_id: MessageId, identity: CsrfIdentityDep, db: SessionDep) -> Response:
     if message_id < 1:
         raise ApiError(422, "invalid_chat_message_id", "Invalid message ID")
     delete_message(db, actor_id=identity.user.id, message_id=message_id)
     return Response(status_code=204)
+
+
+@router.get("/employees", response_model=list[ChatEmployee])
+def mention_employees(
+    identity: CurrentIdentityDep, db: SessionDep, q: str = Query("", max_length=64)
+):
+    return [
+        ChatEmployee(id=user.id, login=user.login, display_name=user.display_name)
+        for user in employees(db, q)
+    ]
+
+
+@router.get("/pins", response_model=ChatPins)
+def pins(identity: CurrentIdentityDep, db: SessionDep):
+    return ChatPins(
+        items=message_views(db, pinned_messages(db)), can_manage=can_pin(db, identity.user)
+    )
+
+
+@router.get("/messages/{message_id}/context", response_model=ChatHistory)
+def context(message_id: MessageId, identity: CurrentIdentityDep, db: SessionDep):
+    return message_context(db, message_id)
+
+
+@router.patch("/messages/{message_id}", response_model=ChatMessageView)
+def edit(
+    message_id: MessageId, payload: EditChatMessage, identity: CsrfIdentityDep, db: SessionDep
+):
+    return message_views(
+        db,
+        [
+            edit_message(
+                db,
+                actor_id=identity.user.id,
+                message_id=message_id,
+                body=payload.body,
+                expected_version=payload.expected_version,
+            )
+        ],
+    )[0]
+
+
+@router.put("/pins/{message_id}", status_code=204)
+def pin(message_id: MessageId, identity: CsrfIdentityDep, db: SessionDep):
+    set_pin(db, actor_id=identity.user.id, message_id=message_id, pinned=True)
+
+
+@router.delete("/pins/{message_id}", status_code=204)
+def unpin(message_id: MessageId, identity: CsrfIdentityDep, db: SessionDep):
+    set_pin(db, actor_id=identity.user.id, message_id=message_id, pinned=False)
 
 
 def _poll(engine: Engine, token: str | None, cursor: int) -> list[dict] | None:
@@ -100,7 +168,9 @@ def _poll(engine: Engine, token: str | None, cursor: int) -> list[dict] | None:
             )
         )
         for event, message in events:
-            if event.event_type == "DELETE":
+            if event.event_type in {"PIN", "UNPIN"}:
+                result.append({"id": event.id, "type": "pins", "data": {}})
+            elif event.event_type == "DELETE":
                 result.append(
                     {"id": event.id, "type": "delete", "data": {"message_id": message.id}}
                 )
@@ -108,7 +178,7 @@ def _poll(engine: Engine, token: str | None, cursor: int) -> list[dict] | None:
                 result.append(
                     {
                         "id": event.id,
-                        "type": "message",
+                        "type": "edit" if event.event_type == "EDIT" else "message",
                         "data": views[message.id].model_dump(mode="json"),
                     }
                 )

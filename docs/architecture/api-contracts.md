@@ -407,3 +407,5 @@ Subscriber 360 session restoration reuses existing GET lookup (owner-only
 snapshot) followed by POST lookup (fresh source read). No new endpoint or server
 cache is added. The browser's `?tab=overview|services|payments|connections|tickets`
 is navigation state only; linked requests use the newly returned `lookup_id`.
+
+**Aurora Chat (`0056`):** существующий chat API дополнен версионным PATCH собственных сообщений, ограниченным `/messages/{id}/context`, прямой пагинацией `after`, реестром `/employees` для @, `/pins` и SSE-событием `pins`. Упоминания возвращают стабильные user ID и создают один персональный source `chat_mention` в Notification Center; у этого source нет заявки, используется `chat_message_id`. Origin/CSRF и проверки авторства обязательны. Полный контракт и ограничения: [staff-chat.md](staff-chat.md#aurora-edition-0056_chat_aurora).

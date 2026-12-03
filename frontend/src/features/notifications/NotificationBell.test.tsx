@@ -162,14 +162,18 @@ it('paginates without truncating counts and excludes read entries from the main 
   expect(screen.getByRole('button', { name: 'Уведомления, непрочитанных: 23' })).toBeInTheDocument()
 })
 
-it('does not request notifications without access and allows admin with saved permissions', async () => {
-  const view = mount({ ...engineer, user: { ...engineer.user, role: 'operator' }, permissions: ['tickets.read.all'] })
-  expect(screen.queryByRole('button', { name: /Уведомления/ })).not.toBeInTheDocument()
-  expect(notificationApi.center).not.toHaveBeenCalled()
-  view.unmount()
-  mount({ ...engineer, user: { ...engineer.user, role: 'admin' }, permissions: ['tickets.read.all', 'tickets.field_work'] })
+it('offers chat notifications to an active operator without task permissions', async () => {
+  mount({ ...engineer, user: { ...engineer.user, role: 'operator' }, permissions: [] })
   await open()
-  expect(screen.getByRole('tab', { name: 'Непрочитанные' })).toHaveAttribute('aria-selected', 'true')
-  fireEvent.keyDown(document, { key: 'Escape' })
-  expect(screen.queryByRole('region', { name: 'Уведомления' })).not.toBeInTheDocument()
+  expect(notificationApi.center).toHaveBeenCalled()
+})
+
+
+it('opens the exact mentioned chat message and persists the notification read', async () => {
+  notices = [{ ...task, source: 'chat_mention', kind: 'CHAT_MENTION', ticket_id: null, ticket_number: null, task_id: null, chat_message_id: 123, title: 'Инженер упоминает вас' }]
+  mount(engineer, '/chat?message=44')
+  await open(1)
+  fireEvent.click(screen.getByRole('button', { name: /Вас упомянули в чате/ }))
+  await waitFor(() => expect(screen.getByTestId('destination')).toHaveTextContent('/chat?message=123'))
+  expect(notificationApi.readCenter).toHaveBeenCalledWith('chat_mention', 'task-notice')
 })

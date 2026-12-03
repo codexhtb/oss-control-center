@@ -10,7 +10,7 @@ import { notificationApi, type CenterNotification, type CenterPage } from './not
 const eventNames: Record<string, string> = {
   CREATED: 'Новое поручение', MESSAGE: 'Ответ по поручению', COMPLETED: 'Поручение завершено',
   NO_ANSWER: 'Не дозвонилась', REOPENED: 'Поручение открыто повторно', REMINDER: 'Напоминание по поручению',
-  FIELD_REPORT: 'Отчёт монтажника',
+  FIELD_REPORT: 'Отчёт монтажника', CHAT_MENTION: 'Вас упомянули в чате',
 }
 
 export function NotificationBell({ session }: { session: MeResponse }) {
@@ -23,9 +23,7 @@ export function NotificationBell({ session }: { session: MeResponse }) {
   const root = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const canRead = session.permissions.includes('tickets.read.all') || session.permissions.includes('tickets.read.own')
-  const enabled = canRead && (session.permissions.includes('tasks.create') || session.permissions.includes('tasks.execute')
-    || (['engineer', 'admin'].includes(session.user.role) && session.permissions.includes('tickets.field_work')))
+  const enabled = session.user.is_active
   const queryKey = ['notification-center', session.user.id]
   const unreadInbox = useQuery({
     queryKey: [...queryKey, 'unread', tab === 'unread' ? page : 1],
@@ -87,6 +85,11 @@ export function NotificationBell({ session }: { session: MeResponse }) {
 
   function goToTicket(item: CenterNotification) {
     setOpen(false)
+    if (item.source === 'chat_mention' && item.chat_message_id) {
+      navigate(`/chat?message=${item.chat_message_id}`)
+      return
+    }
+    if (!item.ticket_id) return
     navigate(`/tickets/${encodeURIComponent(item.ticket_id)}${item.task_id ? `?task=${encodeURIComponent(item.task_id)}` : ''}`)
   }
 
@@ -106,7 +109,7 @@ export function NotificationBell({ session }: { session: MeResponse }) {
         {inbox.data && (inbox.data.items.length ? <div className="notification-bell__list">{inbox.data.items.map((item) => <button className="notification-bell__item" key={`${item.source}:${item.id}`} type="button" disabled={busy} onClick={() => void read(item)}>
           <span className="notification-bell__item-title">{eventNames[item.kind] ?? 'Уведомление'}</span>
           <span className="notification-bell__item-description">{item.title}</span>
-          <span className="notification-bell__item-meta">Заявка #{item.ticket_number}<time dateTime={item.created_at}>{formatDate(item.created_at)}</time></span>
+          <span className="notification-bell__item-meta">{item.source === 'chat_mention' ? 'Общий чат' : `Заявка #${item.ticket_number}`}<time dateTime={item.created_at}>{formatDate(item.created_at)}</time></span>
           <ArrowUpRight size={15} aria-hidden="true" />
         </button>)}</div> : <p className="notification-bell__state">{tab === 'unread' ? 'Непрочитанных уведомлений нет.' : 'Прочитанных уведомлений пока нет.'}</p>)}
         {inbox.data && inbox.data.total > inbox.data.size && <div className="notification-bell__pager"><button type="button" disabled={busy || page === 1} onClick={() => setPage(page - 1)}>Назад</button><span>{page} / {Math.ceil(inbox.data.total / inbox.data.size)}</span><button type="button" disabled={busy || page * inbox.data.size >= inbox.data.total} onClick={() => setPage(page + 1)}>Далее</button></div>}

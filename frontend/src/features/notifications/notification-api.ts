@@ -20,9 +20,10 @@ export interface NotificationPage {
 
 export interface CenterNotification {
   id: string
-  source: 'task' | 'field_report'
-  ticket_id: string
-  ticket_number: number
+  source: 'task' | 'field_report' | 'chat_mention'
+  ticket_id: string | null
+  ticket_number: number | null
+  chat_message_id?: number | null
   task_id: string | null
   kind: string
   title: string

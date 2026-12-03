@@ -6,7 +6,7 @@
 - [Доменная модель](domain-model.md) и [модель данных / ERD](data-model.md)
 - [Service Desk workflow](service-desk-workflow.md)
 - [Admin Control Center: аудит настраиваемости и первый безопасный этап](admin-control-center.md)
-- [Общий чат сотрудников (Phase 1)](staff-chat.md)
+- [Общий чат сотрудников — Aurora Edition](staff-chat.md)
 - [Внутренние поручения по заявкам](internal-tasks.md)
 - [Notification Center](notification-center.md)
 - [Реквизиты личного кабинета в Subscriber360](subscriber-cabinet.md)

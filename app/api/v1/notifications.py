@@ -34,9 +34,10 @@ class NotificationPage(BaseModel):
 
 class CenterNotification(BaseModel):
     id: UUID
-    source: Literal["task", "field_report"]
-    ticket_id: UUID
-    ticket_number: int
+    source: Literal["task", "field_report", "chat_mention"]
+    chat_message_id: int | None = None
+    ticket_id: UUID | None
+    ticket_number: int | None
     task_id: UUID | None
     kind: str
     title: str
@@ -70,8 +71,10 @@ def read_all(identity: CsrfIdentityDep, db: SessionDep) -> None:
 
 @router.post("/center/{source}/{notification_id}/read", status_code=204)
 def read_center_notification(
-    source: Literal["task", "field_report"], notification_id: UUID,
-    identity: CsrfIdentityDep, db: SessionDep,
+    source: Literal["task", "field_report", "chat_mention"],
+    notification_id: UUID,
+    identity: CsrfIdentityDep,
+    db: SessionDep,
 ) -> None:
     center.mark_read(db, identity.user, source, notification_id)
 
